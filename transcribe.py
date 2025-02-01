@@ -59,9 +59,44 @@ def get_unique_filename(base_filename):
         counter += 1
     return filename
 
+# Function to load prompt from prompt.txt
+def load_prompt(prompt_file_path):
+    with open(prompt_file_path, "r") as prompt_file:
+        return prompt_file.read().strip()
+
+# Function to get ChatGPT's response to the transcription
+def get_chatgpt_response(transcription, prompt="", api_key=""):
+    openai.api_key = api_key
+
+    # Create the prompt to send to ChatGPT
+    full_prompt = f"{prompt}\n\nTranscription:\n{transcription}"
+
+    # Send the prompt and transcription to ChatGPT
+    stream = client.chat.completions.create(
+        model="gpt-3.5-turbo",
+        messages=[
+            {"role": "system", "content": "You are a helpful assistant."},
+            {"role": "user", "content": full_prompt}
+            ],
+        stream=True,
+    )
+
+    responses = []
+
+    for chunk in stream:
+        if chunk.choices[0].delta.content is not None:
+            responses.append(chunk.choices[0].delta.content)
+
+    responses = "".join(responses)
+    return responses  # Return ChatGPT's response
+
 # Main function to process files in a folder
-def process_audio_files(folder_path, max_size_mb, api_key):
+def process_audio_files(folder_path, max_size_mb, api_key, prompt_file_path):
     transcriptions = []
+    formatted_transcriptions = []
+
+    # Load the prompt from prompt.txt
+    prompt = load_prompt(prompt_file_path)
 
     for file_name in os.listdir(folder_path):
         file_path = os.path.join(folder_path, file_name)
@@ -76,23 +111,31 @@ def process_audio_files(folder_path, max_size_mb, api_key):
                 print(f"Transcribing file: {split_file}")
                 transcription = transcribe_audio(split_file, api_key)
                 transcriptions.append(transcription)
-                os.remove(split_file)  # Clean up split files
 
-    # Step 3: Output transcriptions to a text file
-    output_filename = get_unique_filename("transcriptions.txt")
+                # Step 3: Send transcription to ChatGPT and get formatted response
+                # print(f"Sending transcription to ChatGPT for formatting...")
+                # formatted_transcription = get_chatgpt_response(transcription, prompt, api_key)
+                # formatted_transcriptions.append(formatted_transcription)
+
+                # Clean up split files
+                os.remove(split_file)
+
+    # Step 4: Output formatted transcriptions to a text file
+    output_filename = get_unique_filename("formatted_transcription.txt")
     with open(output_filename, "w") as output_file:
         for transcription in transcriptions:
             output_file.write(transcription + "\n\n")
 
-    print(f"Transcription complete. Output saved to '{output_filename}'.")
+    print(f"Formatted transcription complete. Output saved to '{output_filename}'.")
 
 # The entry point of the script
 if __name__ == "__main__":
     # Set up argument parsing
     parser = argparse.ArgumentParser(description="Process audio files and transcribe them using OpenAI Whisper.")
     parser.add_argument("--folder_path", type=str, default="audio_files", help="The folder containing the audio files.")
-    parser.add_argument("--max_size_mb", type=int, default=2, help="The maximum size of audio files in MB (default is 20 MB).")
+    parser.add_argument("--max_size_mb", type=int, default=20, help="The maximum size of audio files in MB (default is 20 MB).")
     parser.add_argument("--api_key_file", type=str, default="openai_key.txt", help="Path to the file containing the OpenAI API key.")
+    parser.add_argument("--prompt_file", type=str, default="prompt.txt", help="Path to the file containing the prompt.")
 
     args = parser.parse_args()
 
@@ -100,4 +143,5 @@ if __name__ == "__main__":
     api_key = load_openai_api_key(args.api_key_file)
 
     # Process audio files with the given arguments
-    process_audio_files(args.folder_path, args.max_size_mb, api_key)
+    process_audio_files(args.folder_path, args.max_size_mb, api_key, args.prompt_file)
+
