@@ -1,147 +1,178 @@
 import os
 import math
 import argparse
-import openai
+from pathlib import Path
+from typing import List
 from pydub import AudioSegment
 from openai import OpenAI
 
-# Function to load OpenAI API key from a file
-def load_openai_api_key(file_path):
-    with open(file_path, "r") as key_file:
-        return key_file.read().strip()
+TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe"
+FORMATTING_MODEL = "gpt-4.1-mini" # modern, fast, good for formatting
 
-client = OpenAI(api_key=load_openai_api_key("openai_key.txt"))  # Correct import for OpenAI module
+# ---------- IO helpers ----------
 
-# Function to split audio file into smaller parts
-def split_audio(audio_path, max_size_mb=20):
-    audio = AudioSegment.from_file(audio_path)
-    duration_ms = len(audio)  # duration of audio in milliseconds
-    max_size_bytes = max_size_mb * 1024 * 1024  # convert MB to bytes
-    file_size = os.path.getsize(audio_path)
+def load_text(path: Path) -> str:
+    with path.open("r", encoding="utf-8") as f:
+        return f.read().strip()
 
-    # If the file is smaller than the max size, no need to split
-    if file_size <= max_size_bytes:
+def get_unique_txt_name(basename: str) -> Path:
+    """
+    If basename exists, produce basename (1).txt, (2).txt, etc.
+    """
+    base = Path(basename)
+    if base.suffix != ".txt":
+        base = base.with_suffix(".txt")
+    if not base.exists():
+        return base
+    stem = base.stem
+    parent = base.parent
+    i = 1
+    while True:
+        candidate = parent / f"{stem} ({i}).txt"
+        if not candidate.exists():
+            return candidate
+        i += 1
+
+
+# ---------- Audio ----------
+
+def split_audio_by_size(audio_path: Path, max_size_mb: int = 20) -> List[Path]:
+    """
+    Splits the audio file into ~equal duration parts so each part is roughly under max_size_mb.
+    Returns paths to new MP3 part files (in the same directory).
+    If no split is needed, returns [original_path].
+    """
+    max_bytes = max_size_mb * 1024 * 1024
+    file_size = audio_path.stat().st_size
+    if file_size <= max_bytes:
         return [audio_path]
 
-    # Calculate the number of parts needed to split the file
-    num_parts = math.ceil(file_size / max_size_bytes)
-    part_duration_ms = duration_ms / num_parts
+    audio = AudioSegment.from_file(audio_path)
+    duration_ms = len(audio)
 
-    split_files = []
-    for i in range(num_parts):
-        start_ms = int(i * part_duration_ms)
-        end_ms = int((i + 1) * part_duration_ms)
-        part = audio[start_ms:end_ms]
-        part_path = f"{audio_path}_part_{i}.mp3" 
-        part.export(part_path, format="mp3")  
-        split_files.append(part_path)
+    parts = math.ceil(file_size / max_bytes)
+    part_duration = duration_ms / parts
 
-    return split_files
+    split_paths = []
+    for i in range(parts):
+        start = int(i * part_duration)
+        end = int((i + 1) * part_duration)
+        segment = audio[start:end]
 
-def transcribe_audio(file_path, api_key):
-    openai.api_key = api_key  # Set OpenAI API key
-    
-    # Open the audio file and send it for transcription
-    with open(file_path, "rb") as audio_file:
-        response = client.audio.transcriptions.create(
-            model="whisper-1",  # Whisper model
-            file=audio_file
+        # Export each part alongside the original with a safe suffix
+        part_path = audio_path.with_suffix("")  # strip extension
+        part_path = Path(f"{part_path}_part_{i:02d}.mp3")
+        segment.export(part_path, format="mp3")
+        split_paths.append(part_path)
+
+    return split_paths
+
+
+# ---------- OpenAI calls ----------
+
+def transcribe_file(client: OpenAI, path: Path) -> str:
+    with path.open("rb") as f:
+        resp = client.audio.transcriptions.create(
+            model=TRANSCRIPTION_MODEL,
+            file=f
         )
-        return response.text  # Return transcription text
+    return resp.text
 
-
-# Function to get a new filename if transcriptions.txt exists
-def get_unique_filename(base_filename):
-    filename = base_filename
-    counter = 1
-    while os.path.exists(filename):
-        filename = f"{base_filename[:-4]}({counter}).txt"
-        counter += 1
-    return filename
-
-# Function to load prompt from prompt.txt
-def load_prompt(prompt_file_path):
-    with open(prompt_file_path, "r") as prompt_file:
-        return prompt_file.read().strip()
-
-# Function to get ChatGPT's response to the transcription
-def get_chatgpt_response(transcription, prompt="", api_key=""):
-    openai.api_key = api_key
-
-    # Create the prompt to send to ChatGPT
-    full_prompt = f"{prompt}\n\nTranscription:\n{transcription}"
-
-    # Send the prompt and transcription to ChatGPT
-    stream = client.chat.completions.create(
-        model="gpt-3.5-turbo",
+def format_with_chatgpt(client: OpenAI, transcription: str, system_prompt: str) -> str:
+    """
+    Sends the full stitched transcription to the model with your prompt.
+    Uses a current lightweight model for formatting.
+    """
+    full_prompt = f"Transcription:\n{transcription}"
+    resp = client.chat.completions.create(
+        model=FORMATTING_MODEL,  # modern, fast, good for formatting
         messages=[
-            {"role": "system", "content": "You are a helpful assistant."},
-            {"role": "user", "content": full_prompt}
-            ],
-        stream=True,
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": full_prompt},
+        ],
+        stream=False,
+        temperature=0.2,
     )
+    return resp.choices[0].message.content
 
-    responses = []
 
-    for chunk in stream:
-        if chunk.choices[0].delta.content is not None:
-            responses.append(chunk.choices[0].delta.content)
+# ---------- Main workflow ----------
 
-    responses = "".join(responses)
-    return responses  # Return ChatGPT's response
+def process_audio_folder(
+    folder_path: Path,
+    max_size_mb: int,
+    api_key_file: Path,
+    prompt_file: Path,
+    out_file_basename: str = "formatted_transcription.txt"
+):
+    # Initialize client AFTER reading the key file (no mixing with openai.api_key globals)
+    client = OpenAI(api_key=load_text(api_key_file))
+    system_prompt = load_text(prompt_file)
 
-# Main function to process files in a folder
-def process_audio_files(folder_path, max_size_mb, api_key, prompt_file_path):
-    transcriptions = []
-    formatted_transcriptions = []
+    audio_exts = {".mp3", ".wav", ".m4a", ".flac", ".aac", ".ogg", ".wma"}
+    audio_files = [p for p in folder_path.iterdir() if p.is_file() and p.suffix.lower() in audio_exts]
+    if not audio_files:
+        print(f"No audio files found in: {folder_path}")
+        return
 
-    # Load the prompt from prompt.txt
-    prompt = load_prompt(prompt_file_path)
+    output_path = get_unique_txt_name(out_file_basename)
 
-    for file_name in os.listdir(folder_path):
-        file_path = os.path.join(folder_path, file_name)
-        if os.path.isfile(file_path) and file_name.lower().endswith(('.mp3', '.wav', '.m4a', '.flac')):
-            print(f"Processing file: {file_name}")
+    # We'll only delete the temporary split parts we create; originals stay.
+    temp_parts_to_delete: List[Path] = []
 
-            # Step 1: Split audio if larger than max_size_mb
-            split_files = split_audio(file_path, max_size_mb)
+    with output_path.open("w", encoding="utf-8") as out:
+        for audio in audio_files:
+            print(f"Processing: {audio.name}")
+            out.write(f"# File: {audio.name}\n\n")
 
-            for split_file in split_files:
-                # Step 2: Transcribe using OpenAI Whisper
-                print(f"Transcribing file: {split_file}")
-                transcription = transcribe_audio(split_file, api_key)
-                transcriptions.append(transcription)
+            # 1) Split if needed
+            parts = split_audio_by_size(audio, max_size_mb=max_size_mb)
+            created_parts = [p for p in parts if p != audio]  # newly created temps
+            temp_parts_to_delete.extend(created_parts)
 
-                # Step 3: Send transcription to ChatGPT and get formatted response
-                # print(f"Sending transcription to ChatGPT for formatting...")
-                # formatted_transcription = get_chatgpt_response(transcription, prompt, api_key)
-                # formatted_transcriptions.append(formatted_transcription)
+            # 2) For each chunk, run the whole pipeline (transcribe -> format) and save immediately
+            for idx, p in enumerate(parts, start=1):
+                print(f"  Transcribing chunk {idx}/{len(parts)}: {p.name}")
+                text = transcribe_file(client, p)
 
-                # Clean up split files
-                os.remove(split_file)
+                print(f"  Formatting chunk {idx}/{len(parts)} with ChatGPT…")
+                formatted = format_with_chatgpt(client, text.strip(), system_prompt)
 
-    # Step 4: Output formatted transcriptions to a text file
-    output_filename = get_unique_filename("formatted_transcription.txt")
-    with open(output_filename, "w") as output_file:
-        for transcription in transcriptions:
-            output_file.write(transcription + "\n\n")
+                # Save after every chunk
+                out.write(formatted.strip())
+                out.write("\n\n")
+                out.flush()
+                try:
+                    os.fsync(out.fileno())  # ensure it's flushed to disk
+                except Exception:
+                    pass
 
-    print(f"Formatted transcription complete. Output saved to '{output_filename}'.")
+    # 5) Cleanup ONLY the temporary split parts we generated
+    for p in temp_parts_to_delete:
+        try:
+            p.unlink()
+        except Exception as e:
+            print(f"Warning: failed to delete temp file {p}: {e}")
 
-# The entry point of the script
-if __name__ == "__main__":
-    # Set up argument parsing
-    parser = argparse.ArgumentParser(description="Process audio files and transcribe them using OpenAI Whisper.")
-    parser.add_argument("--folder_path", type=str, default="audio_files", help="The folder containing the audio files.")
-    parser.add_argument("--max_size_mb", type=int, default=20, help="The maximum size of audio files in MB (default is 20 MB).")
-    parser.add_argument("--api_key_file", type=str, default="openai_key.txt", help="Path to the file containing the OpenAI API key.")
-    parser.add_argument("--prompt_file", type=str, default="prompt.txt", help="Path to the file containing the prompt.")
+    print(f"Done. Output saved to '{output_path}'.")
+
+
+# ---------- CLI ----------
+
+def main():
+    parser = argparse.ArgumentParser(description="Transcribe audio with Whisper and format via ChatGPT.")
+    parser.add_argument("--folder_path", type=str, default="audio_files", help="Folder containing audio files.")
+    parser.add_argument("--max_size_mb", type=int, default=3, help="Max part size in MB.")
+    parser.add_argument("--api_key_file", type=str, default="openai_key.txt", help="File with your OpenAI API key.")
+    parser.add_argument("--prompt_file", type=str, default="prompt.txt", help="Prompt for system role.")
 
     args = parser.parse_args()
+    process_audio_folder(
+        folder_path=Path(args.folder_path),
+        max_size_mb=args.max_size_mb,
+        api_key_file=Path(args.api_key_file),
+        prompt_file=Path(args.prompt_file),
+    )
 
-    # Load OpenAI API key from the specified file
-    api_key = load_openai_api_key(args.api_key_file)
-
-    # Process audio files with the given arguments
-    process_audio_files(args.folder_path, args.max_size_mb, api_key, args.prompt_file)
-
+if __name__ == "__main__":
+    main()
