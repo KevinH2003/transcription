@@ -1,6 +1,7 @@
 import os
 import math
 import argparse
+import re
 from pathlib import Path
 from typing import List
 from pydub import AudioSegment
@@ -95,6 +96,10 @@ def format_with_chatgpt(client: OpenAI, transcription: str, system_prompt: str) 
     )
     return resp.choices[0].message.content
 
+def _numeric_sort_key(p: Path) -> int:
+    # Grab the first integer in the filename (stem or full name both fine)
+    m = re.search(r'(\d+)', p.stem)
+    return int(m.group(1)) if m else float('inf')  # non-numeric names go last
 
 # ---------- Main workflow ----------
 
@@ -103,14 +108,21 @@ def process_audio_folder(
     max_size_mb: int,
     api_key_file: Path,
     prompt_file: Path,
-    out_file_basename: str = "formatted_transcription.txt"
+    format: bool,
+    include_file_names: bool,
+    out_file_basename: str = "formatted_transcription.txt",
 ):
     # Initialize client AFTER reading the key file (no mixing with openai.api_key globals)
     client = OpenAI(api_key=load_text(api_key_file))
     system_prompt = load_text(prompt_file)
 
     audio_exts = {".mp3", ".wav", ".m4a", ".flac", ".aac", ".ogg", ".wma"}
-    audio_files = [p for p in folder_path.iterdir() if p.is_file() and p.suffix.lower() in audio_exts]
+
+    audio_files = sorted(
+        [p for p in folder_path.iterdir() if p.is_file() and p.suffix.lower() in audio_exts],
+        key=_numeric_sort_key
+    )
+    
     if not audio_files:
         print(f"No audio files found in: {folder_path}")
         return
@@ -123,7 +135,8 @@ def process_audio_folder(
     with output_path.open("w", encoding="utf-8") as out:
         for audio in audio_files:
             print(f"Processing: {audio.name}")
-            out.write(f"# File: {audio.name}\n\n")
+            if include_file_names:
+                out.write(f"# File: {audio.name}\n\n")
 
             # 1) Split if needed
             parts = split_audio_by_size(audio, max_size_mb=max_size_mb)
@@ -135,8 +148,11 @@ def process_audio_folder(
                 print(f"  Transcribing chunk {idx}/{len(parts)}: {p.name}")
                 text = transcribe_file(client, p)
 
-                print(f"  Formatting chunk {idx}/{len(parts)} with ChatGPT…")
-                formatted = format_with_chatgpt(client, text.strip(), system_prompt)
+                if format:
+                    print(f"  Formatting chunk {idx}/{len(parts)} with ChatGPT…")
+                    formatted = format_with_chatgpt(client, text.strip(), system_prompt)
+                else:
+                    formatted = text
 
                 # Save after every chunk
                 out.write(formatted.strip())
@@ -162,9 +178,12 @@ def process_audio_folder(
 def main():
     parser = argparse.ArgumentParser(description="Transcribe audio with Whisper and format via ChatGPT.")
     parser.add_argument("--folder_path", type=str, default="audio_files", help="Folder containing audio files.")
-    parser.add_argument("--max_size_mb", type=int, default=3, help="Max part size in MB.")
+    parser.add_argument("--max_size_mb", type=int, default=10, help="Max part size in MB.")
     parser.add_argument("--api_key_file", type=str, default="openai_key.txt", help="File with your OpenAI API key.")
     parser.add_argument("--prompt_file", type=str, default="prompt.txt", help="Prompt for system role.")
+    parser.add_argument("--format", action=argparse.BooleanOptionalAction, default=True, help="Run basic formatting after transcription?")
+    parser.add_argument("--include_file_names", action=argparse.BooleanOptionalAction, default=False, help="Include names of files at the start of transcripts?")
+
 
     args = parser.parse_args()
     process_audio_folder(
@@ -172,6 +191,8 @@ def main():
         max_size_mb=args.max_size_mb,
         api_key_file=Path(args.api_key_file),
         prompt_file=Path(args.prompt_file),
+        format=args.format,
+        include_file_fames=args.include_file_names,
     )
 
 if __name__ == "__main__":

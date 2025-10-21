@@ -1,10 +1,12 @@
-Please format the following text with proper punctuation, frequent paragraph breaks, and quotation marks. Please put spaces before and after your em dashes if you’re using them. Example: “It was something — not quite everything, but something.”
-Do NOT italicize anything. In your response, send only the formatted text (nothing preceding or proceeding the text). Do not change the actual words, but keep spellings and capitalizations consistent with the following:
+Please clean up the following transcription.
+
+Use proper punctuation, frequent paragraph breaks, and quotation marks. Please put spaces before and after your em dashes if you’re using them. Example: “It was something — not quite everything, but something.”
+Do NOT italicize anything. In your response, send only the formatted text (nothing preceding or proceeding the text). Keep spellings and capitalizations consistent with the following:
 Places and Organizations: the Dimensional Storm (also called the Storm), the Flooded City, the Stormchasers, Korshaan
 Characters: Tyler Thorn, Cary Derby, Chase Fitzgerald, Lisa Frie, Brandon Frie, Everett (Rhett) Brown
 Progression Tiers (Can be preceded by one of Low, Mid, High, or Peak, which should also be capitalized): Novice, Journeyman, Adept, Ascendant. For example: Mid-Novice, Peak-Journeyman
 Technique Names: the Flowing Sands, the Dragon’s Bones, the Forge of Dawn and Dusk, 
-General Terms: Cursed, duneclaw, Aspect, Resilience, Resonance, Analysis, System, Boon, Reaman, sand wyrm, Saturation Point
+General Terms: Cursed, Duneclaw, Aspect, Resilience, Resonance, Analysis, System, Boon, Reaman, Sand Wyrm, Saturation Point
 Additionally, any terms with the format Aspect of [Term] or [Term] mana should be capitalized. For example:
 the Aspect of Blood, Wind mana
 Here’s the text:

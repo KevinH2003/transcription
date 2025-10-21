@@ -1,4 +1,7 @@
 openai_key.txt
 audio_files
+edited_files
 transcription.txt
 formatted_transcription*
+*.docx
+*.md

@@ -62,35 +62,33 @@ def docx_to_markdown(docx_path: Path) -> str:
     md = re.sub(r"\n{3,}", "\n\n", md)
     return md.strip() + "\n"
 
-
-def chunk_text(s: str, max_chars: int = 12000) -> List[str]:
-    """Greedy chunk by paragraphs up to ~max_chars."""
-    paras = s.split("\n\n")
-    chunks, cur = [], []
-    cur_len = 0
+def chunk_text(s: str, max_chars: int = 5000) -> List[str]:
+    """Greedy chunk by paragraphs up to ~max_chars.
+       Paragraphs are split by ANY newline."""
+    # split on single newlines instead of requiring double \n\n
+    paras = [p.strip() for p in s.split("\n") if p.strip()]
+    chunks, cur, cur_len = [], [], 0
+    
     for para in paras:
-        add_len = len(para) + 2  # account for joined \n\n
+        add_len = len(para) + 1  # +1 for newline when joined
         if cur_len + add_len > max_chars and cur:
-            chunks.append("\n\n".join(cur))
+            # flush current chunk
+            chunks.append("\n".join(cur))
             cur, cur_len = [para], len(para)
         else:
             cur.append(para)
             cur_len += add_len
-    if cur:
-        chunks.append("\n\n".join(cur))
-    return chunks
 
+    if cur:
+        chunks.append("\n".join(cur))
+
+    return chunks
 
 def call_model(client, model: str, system_prompt: str, user_chunk: str, temperature: float = 0.2) -> ChunkResult:
     """Ask the model to line-edit the chunk and return JSON with edited_text and rationales."""
-    prompt = (
-        "Return STRICT JSON with keys 'edited_text' (string) and 'rationales' (array of objects "
-        "with 'summary' (string) and 'examples' (array of short 'before → after' strings)). "
-        "Do not include markdown fences."
-    )
     messages = [
         {"role": "system", "content": system_prompt},
-        {"role": "user", "content": f"{prompt}\n\n---\nORIGINAL CHUNK:\n{user_chunk}"},
+        {"role": "user", "content": f"Please edit this chapter. DO NOT MESS WITH THE LINE BREAKS.\n ORIGINAL CHUNK:\n{user_chunk}"},
     ]
     resp = client.chat.completions.create(
         model=model,
@@ -301,11 +299,11 @@ def add_comment_to_paragraph(paragraph: Paragraph, comment_text: str, author: st
 def main():
     ap = argparse.ArgumentParser(description="Edit a DOCX with OpenAI, produce tracked-changes DOCX and attach comments.")
     ap.add_argument("--input", required=True, help="Path to input manuscript .docx")
-    ap.add_argument("--outdir", default="out", help="Output directory (will be created)")
+    ap.add_argument("--outdir", default="edited_files", help="Output directory (will be created)")
     ap.add_argument("--prompt", default="editing_prompt.txt", help="Path to editing prompt text")
     ap.add_argument("--keyfile", default="openai_key.txt", help="Path to OpenAI API key file")
     ap.add_argument("--model", default="gpt-4o-mini", help="OpenAI model name")
-    ap.add_argument("--max-chars", type=int, default=12000, help="Approx max characters per chunk")
+    ap.add_argument("--max-chars", type=int, default=3000, help="Approx max characters per chunk")
     ap.add_argument("--temperature", type=float, default=0.2, help="Sampling temperature")
     ap.add_argument("--rate-limit-sleep", type=float, default=0.0, help="Sleep between API calls (seconds)")
     ap.add_argument("--dry-run", action="store_true", help="Skip the API calls; use original text as edited")
@@ -338,6 +336,7 @@ def main():
             res = call_model(client, args.model, system_prompt, chunk, temperature=args.temperature)
             edited = res.edited_text
             rats = res.rationales
+            print(edited)
         all_edited_parts.append(edited)
         all_rationales.extend(rats)
         if args.rate_limit_sleep > 0:
@@ -345,6 +344,8 @@ def main():
 
     edited_md = "".join(all_edited_parts)
     (outdir / "edited.md").write_text(edited_md, encoding="utf-8")
+
+    (outdir / "rationales.json").write_text(json.dumps([asdict(r) for r in all_rationales], indent=2, ensure_ascii=False), encoding="utf-8")
 
     # Build CriticMarkup diff and convert to DOCX with tracked changes
     if shutil.which("pandoc") is None:
