@@ -4,11 +4,11 @@ import argparse
 import re
 from pathlib import Path
 from typing import List
-from pydub import AudioSegment
-from openai import OpenAI
+from pydub import AudioSegment # type: ignore
+from openai import OpenAI # type: ignore
 
-TRANSCRIPTION_MODEL = "gpt-4o-mini-transcribe"
-FORMATTING_MODEL = "gpt-4.1-mini" # modern, fast, good for formatting
+TRANSCRIPTION_MODEL = "gpt-4o-transcribe"
+FORMATTING_MODEL = "gpt-5-mini" # modern, fast, good for formatting
 
 # ---------- IO helpers ----------
 
@@ -84,15 +84,15 @@ def format_with_chatgpt(client: OpenAI, transcription: str, system_prompt: str) 
     Sends the full stitched transcription to the model with your prompt.
     Uses a current lightweight model for formatting.
     """
-    full_prompt = f"Transcription:\n{transcription}"
+    full_prompt = f"{system_prompt}:\n{transcription}"
     resp = client.chat.completions.create(
         model=FORMATTING_MODEL,  # modern, fast, good for formatting
         messages=[
-            {"role": "system", "content": system_prompt},
+            # {"role": "system", "content": system_prompt},
             {"role": "user", "content": full_prompt},
         ],
         stream=False,
-        temperature=0.2,
+        # temperature=0.2,
     )
     return resp.choices[0].message.content
 
@@ -192,7 +192,7 @@ def main():
         api_key_file=Path(args.api_key_file),
         prompt_file=Path(args.prompt_file),
         format=args.format,
-        include_file_fames=args.include_file_names,
+        include_file_names=args.include_file_names,
     )
 
 if __name__ == "__main__":
