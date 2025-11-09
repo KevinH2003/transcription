@@ -1,0 +1,25 @@
+# Style Instructions
+
+Apply the following style guidelines to the text:
+
+1. **Tone**: Professional yet conversational
+2. **Voice**: Active voice preferred over passive
+3. **Sentence Structure**: Vary sentence length; aim for clarity
+4. **Vocabulary**: Use clear, precise language; avoid jargon unless necessary
+5. **Grammar**: Follow standard grammar rules; use Oxford comma
+6. **Formatting**: Maintain paragraph breaks exactly as provided
+
+## Specific Guidelines
+
+- Replace weak verbs with stronger alternatives
+- Eliminate unnecessary adverbs
+- Use concrete examples where appropriate
+- Ensure smooth transitions between ideas
+- Maintain consistency in tense and point of view
+
+## What NOT to change
+
+- Do not alter the core meaning or facts
+- Do not add new information not present in the original
+- Do not change technical terms or proper nouns
+- Preserve all paragraph breaks and structure

@@ -4,4 +4,7 @@ edited_files
 transcription.txt
 formatted_transcription*
 *.docx
-*.md
+*.md__pycache__/
+*.pyc
+.env
+output*.txt
